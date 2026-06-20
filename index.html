@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Meme Coin 2048 - Interactive NFT Game</title>
+<style>
+  :root {
+    --bg: #090909;
+    --panel: #171717;
+    --tile: #252525;
+    --text: #f7f7f7;
+    --accent: #f4b942;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: Arial, Helvetica, sans-serif;
+    background: radial-gradient(circle at top, #252525, #030303 70%);
+    color: var(--text);
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    min-height: 100vh;
+    padding: 18px;
+  }
+  .wrap {
+    width: min(470px, 100%);
+    text-align: center;
+  }
+  h1 { margin: 0 0 8px; font-size: 38px; letter-spacing: .5px; }
+  .subtitle { opacity: .8; margin-bottom: 14px; }
+  .topbar {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .box {
+    background: var(--panel);
+    border: 1px solid #333;
+    border-radius: 12px;
+    padding: 9px 10px;
+  }
+  .label { font-size: 11px; opacity: .7; text-transform: uppercase; }
+  .value { font-size: 21px; font-weight: 900; }
+  button {
+    background: var(--accent);
+    color: #111;
+    border: 0;
+    border-radius: 12px;
+    padding: 11px 12px;
+    font-weight: 900;
+    cursor: pointer;
+  }
+  button:hover { filter: brightness(1.08); }
+  #board {
+    background: #151515;
+    border: 2px solid #333;
+    border-radius: 18px;
+    padding: 10px;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    aspect-ratio: 1 / 1;
+    box-shadow: 0 18px 50px rgba(0,0,0,.55);
+  }
+  .cell {
+    background: var(--tile);
+    border-radius: 15px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    user-select: none;
+    transition: transform .08s ease, background .15s ease;
+    overflow: hidden;
+    position: relative;
+  }
+  .coin {
+    width: 82%;
+    height: 82%;
+    object-fit: contain;
+    filter: drop-shadow(0 5px 6px rgba(0,0,0,.45));
+  }
+  .num {
+    position: absolute;
+    right: 5px;
+    bottom: 4px;
+    font-size: 11px;
+    font-weight: 900;
+    background: rgba(0,0,0,.55);
+    border-radius: 9px;
+    padding: 2px 5px;
+  }
+  .panel {
+    margin-top: 13px;
+    background: #151515;
+    border: 1px solid #333;
+    border-radius: 16px;
+    padding: 12px;
+  }
+  .instructions {
+    font-size: 13px;
+    opacity: .82;
+    line-height: 1.35;
+  }
+  .wallet, .leaderboard {
+    font-size: 13px;
+    word-break: break-word;
+    text-align: left;
+  }
+  .leaderboard h2 { margin: 0 0 8px; font-size: 18px; text-align:center; }
+  .leaderboard ol { margin: 0; padding-left: 24px; }
+  .leaderboard li { padding: 3px 0; border-bottom: 1px solid rgba(255,255,255,.06); }
+  input {
+    width: 100%;
+    margin-top: 8px;
+    border-radius: 10px;
+    border: 1px solid #444;
+    background: #090909;
+    color: white;
+    padding: 10px;
+  }
+  .hidden { display:none; }
+  .small { opacity:.7; font-size:12px; margin-top: 7px; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Meme Coin 2048</h1>
+    <div class="subtitle">Interactive NFT game with meme-coin style tiles</div>
+
+    <div class="topbar">
+      <div class="box"><div class="label">Score</div><div id="score" class="value">0</div></div>
+      <div class="box"><div class="label">Best</div><div id="best" class="value">0</div></div>
+      <button onclick="newGame()">New</button>
+    </div>
+
+    <div id="board"></div>
+
+    <div class="panel instructions">
+      Swipe or use arrow keys. Combine matching meme-coin tiles to reach the golden MOON tile.
+      This file is self-contained for IPFS/Zora. Global top-20 scoring needs a backend or onchain score contract.
+    </div>
+
+    <div class="panel">
+      <button style="width:100%;" onclick="connectWallet()">Connect Wallet</button>
+      <div id="walletBox" class="wallet small">Not connected. Scores save locally unless you add a global leaderboard endpoint.</div>
+      <input id="playerName" maxlength="18" placeholder="Player name for leaderboard" />
+    </div>
+
+    <div class="panel leaderboard">
+      <h2>Top 20 Scores</h2>
+      <ol id="leaderboard"></ol>
+      <div class="small">Local leaderboard works now. To track all NFT players, set LEADERBOARD_ENDPOINT in the code.</div>
+    </div>
+  </div>
+
+<script>
+/*
+GLOBAL LEADERBOARD HOOK:
+A fully self-contained NFT cannot permanently store a shared top-20 list for every player.
+To make the top-20 global, deploy a tiny API/backend or smart contract and set this:
+
+const LEADERBOARD_ENDPOINT = "https://your-api.com/scores";
+
+Expected:
+GET  /scores -> JSON array: [{ name, score, wallet, date }]
+POST /scores body: { name, score, wallet }
+*/
+const LEADERBOARD_ENDPOINT = "";
+
+const size = 4;
+let board = [];
+let score = 0;
+let walletAddress = "";
+let best = Number(localStorage.getItem("meme2048_best") || 0);
+let submittedThisGame = false;
+
+const tileData = {
+  "2": {
+    "name": "DOGE",
+    "img": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAgMTIwIj4KPGRlZnM+PHJhZGlhbEdyYWRpZW50IGlkPSJnIiBjeD0iMzUlIiBjeT0iMjUlIiByPSI3NSUiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iI2Y3ZDQ2YiIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzlhNmExMCIvPjwvcmFkaWFsR3JhZGllbnQ+PC9kZWZzPgo8Y2lyY2xlIGN4PSI2MCIgY3k9IjYwIiByPSI1NiIgZmlsbD0idXJsKCNnKSIgc3Ryb2tlPSJyZ2JhKDI1NSwyNTUsMjU1LC41NSkiIHN0cm9rZS13aWR0aD0iNCIvPgo8dGV4dCB4PSI2MCIgeT0iNTUiIGZvbnQtc2l6ZT0iMzgiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGRvbWluYW50LWJhc2VsaW5lPSJtaWRkbGUiPvCfkJU8L3RleHQ+CjxyZWN0IHg9IjE2IiB5PSI3OCIgd2lkdGg9Ijg4IiBoZWlnaHQ9IjI0IiByeD0iMTIiIGZpbGw9InJnYmEoMCwwLDAsLjQyKSIvPgo8dGV4dCB4PSI2MCIgeT0iOTYiIGZvbnQtc2l6ZT0iMTgiIGZpbGw9IndoaXRlIiBmb250LWZhbWlseT0iQXJpYWwsIEhlbHZldGljYSwgc2Fucy1zZXJpZiIgdGV4dC1hbmNob3I9Im1pZGRsZSIgZm9udC13ZWlnaHQ9IjkwMCI+RE9HRTwvdGV4dD4KPC9zdmc+"
+  },
+  "4": {
+    "name": "SHIB",
+    "img": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAgMTIwIj4KPGRlZnM+PHJhZGlhbEdyYWRpZW50IGlkPSJnIiBjeD0iMzUlIiBjeT0iMjUlIiByPSI3NSUiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iI2ZmNzQ0ZCIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI2IwMTAxMCIvPjwvcmFkaWFsR3JhZGllbnQ+PC9kZWZzPgo8Y2lyY2xlIGN4PSI2MCIgY3k9IjYwIiByPSI1NiIgZmlsbD0idXJsKCNnKSIgc3Ryb2tlPSJyZ2JhKDI1NSwyNTUsMjU1LC41NSkiIHN0cm9rZS13aWR0aD0iNCIvPgo8dGV4dCB4PSI2MCIgeT0iNTUiIGZvbnQtc2l6ZT0iMzgiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGRvbWluYW50LWJhc2VsaW5lPSJtaWRkbGUiPvCfkLY8L3RleHQ+CjxyZWN0IHg9IjE2IiB5PSI3OCIgd2lkdGg9Ijg4IiBoZWlnaHQ9IjI0IiByeD0iMTIiIGZpbGw9InJnYmEoMCwwLDAsLjQyKSIvPgo8dGV4dCB4PSI2MCIgeT0iOTYiIGZvbnQtc2l6ZT0iMTgiIGZpbGw9IndoaXRlIiBmb250LWZhbWlseT0iQXJpYWwsIEhlbHZldGljYSwgc2Fucy1zZXJpZiIgdGV4dC1hbmNob3I9Im1pZGRsZSIgZm9udC13ZWlnaHQ9IjkwMCI+U0hJQjwvdGV4dD4KPC9zdmc+"
+  },
+  "8": {
+    "name": "PEPE",
+    "img": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAgMTIwIj4KPGRlZnM+PHJhZGlhbEdyYWRpZW50IGlkPSJnIiBjeD0iMzUlIiBjeT0iMjUlIiByPSI3NSUiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iIzkwZTg2ZiIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzE1NWMyMiIvPjwvcmFkaWFsR3JhZGllbnQ+PC9kZWZzPgo8Y2lyY2xlIGN4PSI2MCIgY3k9IjYwIiByPSI1NiIgZmlsbD0idXJsKCNnKSIgc3Ryb2tlPSJyZ2JhKDI1NSwyNTUsMjU1LC41NSkiIHN0cm9rZS13aWR0aD0iNCIvPgo8dGV4dCB4PSI2MCIgeT0iNTUiIGZvbnQtc2l6ZT0iMzgiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGRvbWluYW50LWJhc2VsaW5lPSJtaWRkbGUiPvCfkLg8L3RleHQ+CjxyZWN0IHg9IjE2IiB5PSI3OCIgd2lkdGg9Ijg4IiBoZWlnaHQ9IjI0IiByeD0iMTIiIGZpbGw9InJnYmEoMCwwLDAsLjQyKSIvPgo8dGV4dCB4PSI2MCIgeT0iOTYiIGZvbnQtc2l6ZT0iMTgiIGZpbGw9IndoaXRlIiBmb250LWZhbWlseT0iQXJpYWwsIEhlbHZldGljYSwgc2Fucy1zZXJpZiIgdGV4dC1hbmNob3I9Im1pZGRsZSIgZm9udC13ZWlnaHQ9IjkwMCI+UEVQRTwvdGV4dD4KPC9zdmc+"
+  },
+  "16": {
+    "name": "BONK",
+    "img": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAgMTIwIj4KPGRlZnM+PHJhZGlhbEdyYWRpZW50IGlkPSJnIiBjeD0iMzUlIiBjeT0iMjUlIiByPSI3NSUiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iI2ZmOWI0NyIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzdhMjUwYyIvPjwvcmFkaWFsR3JhZGllbnQ+PC9kZWZzPgo8Y2lyY2xlIGN4PSI2MCIgY3k9IjYwIiByPSI1NiIgZmlsbD0idXJsKCNnKSIgc3Ryb2tlPSJyZ2JhKDI1NSwyNTUsMjU1LC41NSkiIHN0cm9rZS13aWR0aD0iNCIvPgo8dGV4dCB4PSI2MCIgeT0iNTUiIGZvbnQtc2l6ZT0iMzgiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGRvbWluYW50LWJhc2VsaW5lPSJtaWRkbGUiPvCfkJXigI3wn6a6PC90ZXh0Pgo8cmVjdCB4PSIxNiIgeT0iNzgiIHdpZHRoPSI4OCIgaGVpZ2h0PSIyNCIgcng9IjEyIiBmaWxsPSJyZ2JhKDAsMCwwLC40MikiLz4KPHRleHQgeD0iNjAiIHk9Ijk2IiBmb250LXNpemU9IjE4IiBmaWxsPSJ3aGl0ZSIgZm9udC1mYW1pbHk9IkFyaWFsLCBIZWx2ZXRpY2EsIHNhbnMtc2VyaWYiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZvbnQtd2VpZ2h0PSI5MDAiPkJPTks8L3RleHQ+Cjwvc3ZnPg=="
+  },
+  "32": {
+    "name": "FLOKI",
+    "img": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAgMTIwIj4KPGRlZnM+PHJhZGlhbEdyYWRpZW50IGlkPSJnIiBjeD0iMzUlIiBjeT0iMjUlIiByPSI3NSUiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iI2ZmY2Y1NCIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI2EyMzUxNCIvPjwvcmFkaWFsR3JhZGllbnQ+PC9kZWZzPgo8Y2lyY2xlIGN4PSI2MCIgY3k9IjYwIiByPSI1NiIgZmlsbD0idXJsKCNnKSIgc3Ryb2tlPSJyZ2JhKDI1NSwyNTUsMjU1LC41NSkiIHN0cm9rZS13aWR0aD0iNCIvPgo8dGV4dCB4PSI2MCIgeT0iNTUiIGZvbnQtc2l6ZT0iMzgiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGRvbWluYW50LWJhc2VsaW5lPSJtaWRkbGUiPvCfm6HvuI88L3RleHQ+CjxyZWN0IHg9IjE2IiB5PSI3OCIgd2lkdGg9Ijg4IiBoZWlnaHQ9IjI0IiByeD0iMTIiIGZpbGw9InJnYmEoMCwwLDAsLjQyKSIvPgo8dGV4dCB4PSI2MCIgeT0iOTYiIGZvbnQtc2l6ZT0iMTgiIGZpbGw9IndoaXRlIiBmb250LWZhbWlseT0iQXJpYWwsIEhlbHZldGljYSwgc2Fucy1zZXJpZiIgdGV4dC1hbmNob3I9Im1pZGRsZSIgZm9udC13ZWlnaHQ9IjkwMCI+RkxPS0k8L3RleHQ+Cjwvc3ZnPg=="
+  },
+  "64": {
+    "name": "WIF",
+    "img": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAgMTIwIj4KPGRlZnM+PHJhZGlhbEdyYWRpZW50IGlkPSJnIiBjeD0iMzUlIiBjeT0iMjUlIiByPSI3NSUiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iI2U4ZDdiNSIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzcwNTQzYyIvPjwvcmFkaWFsR3JhZGllbnQ+PC9kZWZzPgo8Y2lyY2xlIGN4PSI2MCIgY3k9IjYwIiByPSI1NiIgZmlsbD0idXJsKCNnKSIgc3Ryb2tlPSJyZ2JhKDI1NSwyNTUsMjU1LC41NSkiIHN0cm9rZS13aWR0aD0iNCIvPgo8dGV4dCB4PSI2MCIgeT0iNTUiIGZvbnQtc2l6ZT0iMzgiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGRvbWluYW50LWJhc2VsaW5lPSJtaWRkbGUiPvCfkLY8L3RleHQ+CjxyZWN0IHg9IjE2IiB5PSI3OCIgd2lkdGg9Ijg4IiBoZWlnaHQ9IjI0IiByeD0iMTIiIGZpbGw9InJnYmEoMCwwLDAsLjQyKSIvPgo8dGV4dCB4PSI2MCIgeT0iOTYiIGZvbnQtc2l6ZT0iMTgiIGZpbGw9IndoaXRlIiBmb250LWZhbWlseT0iQXJpYWwsIEhlbHZldGljYSwgc2Fucy1zZXJpZiIgdGV4dC1hbmNob3I9Im1pZGRsZSIgZm9udC13ZWlnaHQ9IjkwMCI+V0lGPC90ZXh0Pgo8L3N2Zz4="
+  },
+  "128": {
+    "name": "PENGU",
+    "img": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAgMTIwIj4KPGRlZnM+PHJhZGlhbEdyYWRpZW50IGlkPSJnIiBjeD0iMzUlIiBjeT0iMjUlIiByPSI3NSUiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iIzlhZDhmZiIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzE2NDQ2ZCIvPjwvcmFkaWFsR3JhZGllbnQ+PC9kZWZzPgo8Y2lyY2xlIGN4PSI2MCIgY3k9IjYwIiByPSI1NiIgZmlsbD0idXJsKCNnKSIgc3Ryb2tlPSJyZ2JhKDI1NSwyNTUsMjU1LC41NSkiIHN0cm9rZS13aWR0aD0iNCIvPgo8dGV4dCB4PSI2MCIgeT0iNTUiIGZvbnQtc2l6ZT0iMzgiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGRvbWluYW50LWJhc2VsaW5lPSJtaWRkbGUiPvCfkKc8L3RleHQ+CjxyZWN0IHg9IjE2IiB5PSI3OCIgd2lkdGg9Ijg4IiBoZWlnaHQ9IjI0IiByeD0iMTIiIGZpbGw9InJnYmEoMCwwLDAsLjQyKSIvPgo8dGV4dCB4PSI2MCIgeT0iOTYiIGZvbnQtc2l6ZT0iMTgiIGZpbGw9IndoaXRlIiBmb250LWZhbWlseT0iQXJpYWwsIEhlbHZldGljYSwgc2Fucy1zZXJpZiIgdGV4dC1hbmNob3I9Im1pZGRsZSIgZm9udC13ZWlnaHQ9IjkwMCI+UEVOR1U8L3RleHQ+Cjwvc3ZnPg=="
+  },
+  "256": {
+    "name": "POPCAT",
+    "img": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAgMTIwIj4KPGRlZnM+PHJhZGlhbEdyYWRpZW50IGlkPSJnIiBjeD0iMzUlIiBjeT0iMjUlIiByPSI3NSUiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iI2YwYjU4YiIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzVkMmUxOCIvPjwvcmFkaWFsR3JhZGllbnQ+PC9kZWZzPgo8Y2lyY2xlIGN4PSI2MCIgY3k9IjYwIiByPSI1NiIgZmlsbD0idXJsKCNnKSIgc3Ryb2tlPSJyZ2JhKDI1NSwyNTUsMjU1LC41NSkiIHN0cm9rZS13aWR0aD0iNCIvPgo8dGV4dCB4PSI2MCIgeT0iNTUiIGZvbnQtc2l6ZT0iMzgiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGRvbWluYW50LWJhc2VsaW5lPSJtaWRkbGUiPvCfmLo8L3RleHQ+CjxyZWN0IHg9IjE2IiB5PSI3OCIgd2lkdGg9Ijg4IiBoZWlnaHQ9IjI0IiByeD0iMTIiIGZpbGw9InJnYmEoMCwwLDAsLjQyKSIvPgo8dGV4dCB4PSI2MCIgeT0iOTYiIGZvbnQtc2l6ZT0iMTgiIGZpbGw9IndoaXRlIiBmb250LWZhbWlseT0iQXJpYWwsIEhlbHZldGljYSwgc2Fucy1zZXJpZiIgdGV4dC1hbmNob3I9Im1pZGRsZSIgZm9udC13ZWlnaHQ9IjkwMCI+UE9QQ0FUPC90ZXh0Pgo8L3N2Zz4="
+  },
+  "512": {
+    "name": "MOG",
+    "img": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAgMTIwIj4KPGRlZnM+PHJhZGlhbEdyYWRpZW50IGlkPSJnIiBjeD0iMzUlIiBjeT0iMjUlIiByPSI3NSUiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iI2IyYTdmZiIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzMyMjE4OSIvPjwvcmFkaWFsR3JhZGllbnQ+PC9kZWZzPgo8Y2lyY2xlIGN4PSI2MCIgY3k9IjYwIiByPSI1NiIgZmlsbD0idXJsKCNnKSIgc3Ryb2tlPSJyZ2JhKDI1NSwyNTUsMjU1LC41NSkiIHN0cm9rZS13aWR0aD0iNCIvPgo8dGV4dCB4PSI2MCIgeT0iNTUiIGZvbnQtc2l6ZT0iMzgiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGRvbWluYW50LWJhc2VsaW5lPSJtaWRkbGUiPvCfmLw8L3RleHQ+CjxyZWN0IHg9IjE2IiB5PSI3OCIgd2lkdGg9Ijg4IiBoZWlnaHQ9IjI0IiByeD0iMTIiIGZpbGw9InJnYmEoMCwwLDAsLjQyKSIvPgo8dGV4dCB4PSI2MCIgeT0iOTYiIGZvbnQtc2l6ZT0iMTgiIGZpbGw9IndoaXRlIiBmb250LWZhbWlseT0iQXJpYWwsIEhlbHZldGljYSwgc2Fucy1zZXJpZiIgdGV4dC1hbmNob3I9Im1pZGRsZSIgZm9udC13ZWlnaHQ9IjkwMCI+TU9HPC90ZXh0Pgo8L3N2Zz4="
+  },
+  "1024": {
+    "name": "TOSHI",
+    "img": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAgMTIwIj4KPGRlZnM+PHJhZGlhbEdyYWRpZW50IGlkPSJnIiBjeD0iMzUlIiBjeT0iMjUlIiByPSI3NSUiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iIzc5YzdmZiIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzEyM2I3NSIvPjwvcmFkaWFsR3JhZGllbnQ+PC9kZWZzPgo8Y2lyY2xlIGN4PSI2MCIgY3k9IjYwIiByPSI1NiIgZmlsbD0idXJsKCNnKSIgc3Ryb2tlPSJyZ2JhKDI1NSwyNTUsMjU1LC41NSkiIHN0cm9rZS13aWR0aD0iNCIvPgo8dGV4dCB4PSI2MCIgeT0iNTUiIGZvbnQtc2l6ZT0iMzgiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGRvbWluYW50LWJhc2VsaW5lPSJtaWRkbGUiPvCfkLE8L3RleHQ+CjxyZWN0IHg9IjE2IiB5PSI3OCIgd2lkdGg9Ijg4IiBoZWlnaHQ9IjI0IiByeD0iMTIiIGZpbGw9InJnYmEoMCwwLDAsLjQyKSIvPgo8dGV4dCB4PSI2MCIgeT0iOTYiIGZvbnQtc2l6ZT0iMTgiIGZpbGw9IndoaXRlIiBmb250LWZhbWlseT0iQXJpYWwsIEhlbHZldGljYSwgc2Fucy1zZXJpZiIgdGV4dC1hbmNob3I9Im1pZGRsZSIgZm9udC13ZWlnaHQ9IjkwMCI+VE9TSEk8L3RleHQ+Cjwvc3ZnPg=="
+  },
+  "2048": {
+    "name": "MOON",
+    "img": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAgMTIwIj4KPGRlZnM+PHJhZGlhbEdyYWRpZW50IGlkPSJnIiBjeD0iMzUlIiBjeT0iMjUlIiByPSI3NSUiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iI2ZmZjA2YSIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzljNmIwMCIvPjwvcmFkaWFsR3JhZGllbnQ+PC9kZWZzPgo8Y2lyY2xlIGN4PSI2MCIgY3k9IjYwIiByPSI1NiIgZmlsbD0idXJsKCNnKSIgc3Ryb2tlPSJyZ2JhKDI1NSwyNTUsMjU1LC41NSkiIHN0cm9rZS13aWR0aD0iNCIvPgo8dGV4dCB4PSI2MCIgeT0iNTUiIGZvbnQtc2l6ZT0iMzgiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGRvbWluYW50LWJhc2VsaW5lPSJtaWRkbGUiPvCfmoA8L3RleHQ+CjxyZWN0IHg9IjE2IiB5PSI3OCIgd2lkdGg9Ijg4IiBoZWlnaHQ9IjI0IiByeD0iMTIiIGZpbGw9InJnYmEoMCwwLDAsLjQyKSIvPgo8dGV4dCB4PSI2MCIgeT0iOTYiIGZvbnQtc2l6ZT0iMTgiIGZpbGw9IndoaXRlIiBmb250LWZhbWlseT0iQXJpYWwsIEhlbHZldGljYSwgc2Fucy1zZXJpZiIgdGV4dC1hbmNob3I9Im1pZGRsZSIgZm9udC13ZWlnaHQ9IjkwMCI+TU9PTjwvdGV4dD4KPC9zdmc+"
+  }
+};
+
+const boardEl = document.getElementById("board");
+const scoreEl = document.getElementById("score");
+const bestEl = document.getElementById("best");
+const lbEl = document.getElementById("leaderboard");
+bestEl.textContent = best;
+
+function emptyBoard() {
+  return Array.from({ length: size }, () => Array(size).fill(0));
+}
+
+function newGame() {
+  board = emptyBoard();
+  score = 0;
+  submittedThisGame = false;
+  addTile();
+  addTile();
+  render();
+}
+
+function addTile() {
+  const empty = [];
+  for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) if (!board[r][c]) empty.push([r,c]);
+  if (!empty.length) return;
+  const [r,c] = empty[Math.floor(Math.random() * empty.length)];
+  board[r][c] = Math.random() < 0.9 ? 2 : 4;
+}
+
+function render() {
+  boardEl.innerHTML = "";
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      const val = board[r][c];
+      const cell = document.createElement("div");
+      cell.className = "cell";
+      if (val && tileData[val]) {
+        cell.innerHTML = `<img class="coin" alt="${tileData[val].name}" src="${tileData[val].img}"><span class="num">${val}</span>`;
+      }
+      boardEl.appendChild(cell);
+    }
+  }
+  scoreEl.textContent = score;
+  if (score > best) {
+    best = score;
+    localStorage.setItem("meme2048_best", best);
+  }
+  bestEl.textContent = best;
+  saveLocalScore(false);
+  drawLeaderboard();
+}
+
+function slide(row) {
+  let arr = row.filter(v => v);
+  for (let i = 0; i < arr.length - 1; i++) {
+    if (arr[i] === arr[i+1]) {
+      arr[i] *= 2;
+      score += arr[i];
+      arr.splice(i+1, 1);
+    }
+  }
+  while (arr.length < size) arr.push(0);
+  return arr;
+}
+
+function rotateClockwise(matrix) {
+  return matrix[0].map((_, i) => matrix.map(row => row[i]).reverse());
+}
+function rotateCounterClockwise(matrix) {
+  return matrix[0].map((_, i) => matrix.map(row => row[size - 1 - i]));
+}
+
+function move(direction) {
+  const before = JSON.stringify(board);
+  if (direction === "left") board = board.map(row => slide(row));
+  if (direction === "right") board = board.map(row => slide(row.reverse()).reverse());
+  if (direction === "up") {
+    board = rotateCounterClockwise(board);
+    board = board.map(row => slide(row));
+    board = rotateClockwise(board);
+  }
+  if (direction === "down") {
+    board = rotateCounterClockwise(board);
+    board = board.map(row => slide(row.reverse()).reverse());
+    board = rotateClockwise(board);
+  }
+
+  if (JSON.stringify(board) !== before) {
+    addTile();
+    render();
+    if (!hasMoves() && !submittedThisGame) {
+      submittedThisGame = true;
+      saveLocalScore(true);
+      submitGlobalScore();
+      setTimeout(() => alert("Game over! Score saved: " + score), 100);
+    }
+  }
+}
+
+function hasMoves() {
+  if (board.flat().includes(0)) return true;
+  for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) {
+    if (c < size - 1 && board[r][c] === board[r][c+1]) return true;
+    if (r < size - 1 && board[r][c] === board[r+1][c]) return true;
+  }
+  return false;
+}
+
+function playerName() {
+  return (document.getElementById("playerName").value || (walletAddress ? walletAddress.slice(0,6)+"..."+walletAddress.slice(-4) : "Anonymous")).trim();
+}
+
+function getLocalScores() {
+  try { return JSON.parse(localStorage.getItem("meme2048_scores") || "[]"); }
+  catch { return []; }
+}
+
+function saveLocalScore(force) {
+  if (!force && score < best) return;
+  let scores = getLocalScores();
+  const entry = { name: playerName(), score, wallet: walletAddress, date: new Date().toISOString() };
+  if (force || score > 0) scores.push(entry);
+  scores = scores.sort((a,b) => b.score - a.score).slice(0,20);
+  localStorage.setItem("meme2048_scores", JSON.stringify(scores));
+}
+
+function drawLeaderboard(scores) {
+  scores = scores || getLocalScores();
+  lbEl.innerHTML = "";
+  if (!scores.length) {
+    lbEl.innerHTML = "<li>No scores yet</li>";
+    return;
+  }
+  scores.slice(0,20).forEach(s => {
+    const li = document.createElement("li");
+    li.textContent = `${s.name || "Anonymous"} — ${s.score}`;
+    lbEl.appendChild(li);
+  });
+}
+
+async function submitGlobalScore() {
+  if (!LEADERBOARD_ENDPOINT) return;
+  try {
+    await fetch(LEADERBOARD_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: playerName(), score, wallet: walletAddress })
+    });
+    const res = await fetch(LEADERBOARD_ENDPOINT);
+    const globalScores = await res.json();
+    drawLeaderboard(globalScores);
+  } catch(e) {
+    console.log("Global leaderboard unavailable", e);
+  }
+}
+
+async function connectWallet() {
+  const box = document.getElementById("walletBox");
+  if (!window.ethereum) {
+    box.textContent = "No Ethereum wallet detected. Use MetaMask or a browser with an injected wallet.";
+    return;
+  }
+  try {
+    const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
+    walletAddress = accounts[0];
+    box.textContent = "Connected wallet: " + walletAddress;
+    if (!document.getElementById("playerName").value) document.getElementById("playerName").value = walletAddress.slice(0,6)+"..."+walletAddress.slice(-4);
+  } catch (err) {
+    box.textContent = "Wallet connection rejected or unavailable.";
+  }
+}
+
+document.addEventListener("keydown", e => {
+  if (["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)) e.preventDefault();
+  if (e.key === "ArrowLeft") move("left");
+  if (e.key === "ArrowRight") move("right");
+  if (e.key === "ArrowUp") move("up");
+  if (e.key === "ArrowDown") move("down");
+});
+
+let touchStartX = 0, touchStartY = 0;
+document.addEventListener("touchstart", e => {
+  touchStartX = e.changedTouches[0].screenX;
+  touchStartY = e.changedTouches[0].screenY;
+}, {passive:true});
+
+document.addEventListener("touchend", e => {
+  const dx = e.changedTouches[0].screenX - touchStartX;
+  const dy = e.changedTouches[0].screenY - touchStartY;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < 30) return;
+  if (Math.abs(dx) > Math.abs(dy)) move(dx > 0 ? "right" : "left");
+  else move(dy > 0 ? "down" : "up");
+}, {passive:true});
+
+drawLeaderboard();
+newGame();
+</script>
+</body>
+</html>
